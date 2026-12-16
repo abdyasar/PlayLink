@@ -8,6 +8,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      PLAYLINK_KEYSTORE_BASE64: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 }}
+      PLAYLINK_STORE_PASSWORD: ${{ secrets.PLAYLINK_STORE_PASSWORD }}
+      PLAYLINK_KEY_PASSWORD: ${{ secrets.PLAYLINK_KEY_PASSWORD }}
+      PLAYLINK_KEY_ALIAS: ${{ secrets.PLAYLINK_KEY_ALIAS }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,19 +34,19 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Decode release keystore
-        if: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 != '' }}
+        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' }}
         env:
-          KEYSTORE_BASE64: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ env.PLAYLINK_KEYSTORE_BASE64 }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/playlink-release.jks"
           echo "PLAYLINK_KEYSTORE_PATH=$RUNNER_TEMP/playlink-release.jks" >> "$GITHUB_ENV"
       - name: Build signed release APK
-        if: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 != '' && secrets.PLAYLINK_STORE_PASSWORD != '' && secrets.PLAYLINK_KEY_PASSWORD != '' && secrets.PLAYLINK_KEY_ALIAS != '' }}
+        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' && env.PLAYLINK_STORE_PASSWORD != '' && env.PLAYLINK_KEY_PASSWORD != '' && env.PLAYLINK_KEY_ALIAS != '' }}
         env:
           PLAYLINK_KEYSTORE_PATH: ${{ runner.temp }}/playlink-release.jks
-          PLAYLINK_STORE_PASSWORD: ${{ secrets.PLAYLINK_STORE_PASSWORD }}
-          PLAYLINK_KEY_PASSWORD: ${{ secrets.PLAYLINK_KEY_PASSWORD }}
-          PLAYLINK_KEY_ALIAS: ${{ secrets.PLAYLINK_KEY_ALIAS }}
+          PLAYLINK_STORE_PASSWORD: ${{ env.PLAYLINK_STORE_PASSWORD }}
+          PLAYLINK_KEY_PASSWORD: ${{ env.PLAYLINK_KEY_PASSWORD }}
+          PLAYLINK_KEY_ALIAS: ${{ env.PLAYLINK_KEY_ALIAS }}
         run: gradle assembleRelease
       - name: Upload signed release APK
         if: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 != '' && secrets.PLAYLINK_STORE_PASSWORD != '' && secrets.PLAYLINK_KEY_PASSWORD != '' && secrets.PLAYLINK_KEY_ALIAS != '' }}
