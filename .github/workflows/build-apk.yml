@@ -8,11 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      PLAYLINK_KEYSTORE_BASE64: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 }}
-      PLAYLINK_STORE_PASSWORD: ${{ secrets.PLAYLINK_STORE_PASSWORD }}
-      PLAYLINK_KEY_PASSWORD: ${{ secrets.PLAYLINK_KEY_PASSWORD }}
-      PLAYLINK_KEY_ALIAS: ${{ secrets.PLAYLINK_KEY_ALIAS }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,23 +28,44 @@ jobs:
           name: PlayLink-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Decode release keystore
-        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' }}
+      - name: Check release signing secrets
+        id: signing
         env:
-          KEYSTORE_BASE64: ${{ env.PLAYLINK_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PLAYLINK_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.PLAYLINK_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLAYLINK_KEY_ALIAS }}
+        shell: bash
+        run: |
+          missing=()
+          [[ -n "$KEYSTORE_BASE64" ]] || missing+=("PLAYLINK_KEYSTORE_BASE64")
+          [[ -n "$STORE_PASSWORD" ]] || missing+=("PLAYLINK_STORE_PASSWORD")
+          [[ -n "$KEY_PASSWORD" ]] || missing+=("PLAYLINK_KEY_PASSWORD")
+          [[ -n "$KEY_ALIAS" ]] || missing+=("PLAYLINK_KEY_ALIAS")
+          if (( ${#missing[@]} == 0 )); then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "All four release signing secrets are available."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Missing or empty signing secrets: ${missing[*]}"
+          fi
+      - name: Decode release keystore
+        if: steps.signing.outputs.available == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/playlink-release.jks"
           echo "PLAYLINK_KEYSTORE_PATH=$RUNNER_TEMP/playlink-release.jks" >> "$GITHUB_ENV"
       - name: Build signed release APK
-        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' && env.PLAYLINK_STORE_PASSWORD != '' && env.PLAYLINK_KEY_PASSWORD != '' && env.PLAYLINK_KEY_ALIAS != '' }}
+        if: steps.signing.outputs.available == 'true'
         env:
           PLAYLINK_KEYSTORE_PATH: ${{ runner.temp }}/playlink-release.jks
-          PLAYLINK_STORE_PASSWORD: ${{ env.PLAYLINK_STORE_PASSWORD }}
-          PLAYLINK_KEY_PASSWORD: ${{ env.PLAYLINK_KEY_PASSWORD }}
-          PLAYLINK_KEY_ALIAS: ${{ env.PLAYLINK_KEY_ALIAS }}
+          PLAYLINK_STORE_PASSWORD: ${{ secrets.PLAYLINK_STORE_PASSWORD }}
+          PLAYLINK_KEY_PASSWORD: ${{ secrets.PLAYLINK_KEY_PASSWORD }}
+          PLAYLINK_KEY_ALIAS: ${{ secrets.PLAYLINK_KEY_ALIAS }}
         run: gradle assembleRelease
       - name: Upload signed release APK
-        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' && env.PLAYLINK_STORE_PASSWORD != '' && env.PLAYLINK_KEY_PASSWORD != '' && env.PLAYLINK_KEY_ALIAS != '' }}
+        if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: PlayLink-signed-release-apk
