@@ -23,6 +23,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
 
@@ -53,6 +58,9 @@ private fun PlayLinkScreen() {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("Alfabetik") }
     var menuExpanded by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var mirrorResults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var mirrorLoading by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(Unit) {
         val pm = context.packageManager
@@ -170,7 +178,23 @@ private fun PlayLinkScreen() {
                         contentPadding = PaddingValues(bottom = 20.dp)
                     ) {
                         items(visibleApps, key = { it.packageName }) { app ->
-                            AppRow(app) {
+                            AppRow(
+                                app = app,
+                                mirrorResult = mirrorResults[app.packageName],
+                                mirrorChecking = app.packageName in mirrorLoading,
+                                onMirrorCheck = {
+                                    if (app.packageName !in mirrorLoading) {
+                                        mirrorLoading = mirrorLoading + app.packageName
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                checkApkMirrorVersion(app.packageName)
+                                            }
+                                            mirrorResults = mirrorResults + (app.packageName to result)
+                                            mirrorLoading = mirrorLoading - app.packageName
+                                        }
+                                    }
+                                }
+                            ) {
                                 val market = Intent(Intent.ACTION_VIEW,
                                     android.net.Uri.parse("market://details?id=${app.packageName}"))
                                 try {
@@ -190,7 +214,13 @@ private fun PlayLinkScreen() {
 }
 
 @Composable
-private fun AppRow(app: InstalledApp, onStoreClick: () -> Unit) {
+private fun AppRow(
+    app: InstalledApp,
+    mirrorResult: String?,
+    mirrorChecking: Boolean,
+    onMirrorCheck: () -> Unit,
+    onStoreClick: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -209,6 +239,18 @@ private fun AppRow(app: InstalledApp, onStoreClick: () -> Unit) {
                 Text(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 Text("Yüklü sürüm: ${app.installedVersion}", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    mirrorResult?.let { "APKMirror sürümü: $it" }
+                        ?: "APKMirror sürümü: Henüz kontrol edilmedi",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                TextButton(onClick = onMirrorCheck, enabled = !mirrorChecking) {
+                    if (mirrorChecking) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("APKMirror'da sürümü bul", fontSize = 12.sp)
+                    }
+                }
                 Text("Yüklenme: ${DateFormat.getDateInstance().format(Date(app.firstInstall))}",
                     style = MaterialTheme.typography.labelSmall)
                 Text("Güncelleme: ${DateFormat.getDateInstance().format(Date(app.lastUpdate))}",
@@ -216,5 +258,61 @@ private fun AppRow(app: InstalledApp, onStoreClick: () -> Unit) {
             }
             TextButton(onClick = onStoreClick) { Text("Play Store", fontSize = 12.sp) }
         }
+    }
+}
+
+
+private fun checkApkMirrorVersion(packageName: String): String {
+    fun fetchPage(url: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12000
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        }
+        return try {
+            connection.inputStream.bufferedReader().use { it.readText().take(2000000) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    return try {
+        val query = URLEncoder.encode(packageName, "UTF-8")
+        val searchHtml = fetchPage("https://www.apkmirror.com/?s=$query&post_type=app_release")
+        val resultLinks = Regex("""href=["'](https://www\.apkmirror\.com/apk/[^"'#?]+/?)["']""")
+            .findAll(searchHtml)
+            .map { it.groupValues[1] }
+            .distinct()
+            .toList()
+
+        var matchedPage: String? = null
+        for (link in resultLinks.take(8)) {
+            val page = fetchPage(link)
+            if (page.contains(packageName, ignoreCase = true)) {
+                matchedPage = page
+                break
+            }
+        }
+        val html = matchedPage ?: return "APKMirror'da eşleşen kayıt bulunamadı"
+
+        val patterns = listOf(
+            Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
+            Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
+            Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
+        )
+        val version = patterns.firstNotNullOfOrNull { it.find(html)?.groupValues?.getOrNull(1) }
+            ?.replace("&amp;", "&")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+        version ?: "Sürüm bilgisi sayfadan okunamadı"
+    } catch (_: Exception) {
+        "APKMirror'a erişilemedi"
     }
 }
