@@ -49,7 +49,7 @@ jobs:
           PLAYLINK_KEY_ALIAS: ${{ env.PLAYLINK_KEY_ALIAS }}
         run: gradle assembleRelease
       - name: Upload signed release APK
-        if: ${{ secrets.PLAYLINK_KEYSTORE_BASE64 != '' && secrets.PLAYLINK_STORE_PASSWORD != '' && secrets.PLAYLINK_KEY_PASSWORD != '' && secrets.PLAYLINK_KEY_ALIAS != '' }}
+        if: ${{ env.PLAYLINK_KEYSTORE_BASE64 != '' && env.PLAYLINK_STORE_PASSWORD != '' && env.PLAYLINK_KEY_PASSWORD != '' && env.PLAYLINK_KEY_ALIAS != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: PlayLink-signed-release-apk
