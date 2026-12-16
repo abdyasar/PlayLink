@@ -1,0 +1,197 @@
+package com.abdyasar.playlink
+
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+private data class InstalledApp(
+    val label: String,
+    val packageName: String,
+    val icon: Bitmap?,
+    val isSystem: Boolean,
+    val firstInstall: Long,
+    val lastUpdate: Long
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { PlayLinkScreen() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayLinkScreen() {
+    val context = LocalContext.current
+    var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("Alfabetik") }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            pm.getInstalledApplications(0).mapNotNull { info ->
+                val launchIntent = pm.getLaunchIntentForPackage(info.packageName) ?: return@mapNotNull null
+                try {
+                    val label = pm.getApplicationLabel(info).toString()
+                    val drawable = pm.getApplicationIcon(info)
+                    val bitmap = Bitmap.createBitmap(
+                        drawable.intrinsicWidth.coerceAtLeast(1),
+                        drawable.intrinsicHeight.coerceAtLeast(1),
+                        Bitmap.Config.ARGB_8888
+                    )
+                    val canvas = Canvas(bitmap)
+                    drawable.setBounds(0, 0, canvas.width, canvas.height)
+                    drawable.draw(canvas)
+                    val pi = pm.getPackageInfo(info.packageName, 0)
+                    InstalledApp(
+                        label, info.packageName, bitmap,
+                        (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                            (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                        pi.firstInstallTime, pi.lastUpdateTime
+                    )
+                } catch (_: Exception) { null }
+            }
+        }
+        loading = false
+    }
+
+    val visibleApps = remember(apps, selectedTab, query, sort) {
+        val filtered = apps.filter {
+            it.isSystem == (selectedTab == 0) &&
+                (it.label.contains(query, true) || it.packageName.contains(query, true))
+        }
+        when (sort) {
+            "Son güncellenen" -> filtered.sortedByDescending { it.lastUpdate }
+            "Son yüklenen" -> filtered.sortedByDescending { it.firstInstall }
+            else -> filtered.sortedBy { it.label.lowercase() }
+        }
+    }
+
+    MaterialTheme {
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text("PlayLink", style = MaterialTheme.typography.headlineSmall) })
+            }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Uygulama ara") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Sistem") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Kullanıcı") })
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("${visibleApps.size} uygulama", style = MaterialTheme.typography.labelLarge)
+                    Box {
+                        TextButton(onClick = { menuExpanded = true }) {
+                            Text("Sırala: $sort")
+                        }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            listOf("Alfabetik", "Son güncellenen", "Son yüklenen").forEach {
+                                DropdownMenuItem(text = { Text(it) }, onClick = {
+                                    sort = it
+                                    menuExpanded = false
+                                })
+                            }
+                        }
+                    }
+                }
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    visibleApps.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Uygulama bulunamadı.")
+                    }
+                    else -> LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp)
+                    ) {
+                        items(visibleApps, key = { it.packageName }) { app ->
+                            AppRow(app) {
+                                val market = Intent(Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("market://details?id=${app.packageName}"))
+                                try {
+                                    context.startActivity(market)
+                                } catch (_: Exception) {
+                                    val web = Intent(Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://play.google.com/store/apps/details?id=${app.packageName}"))
+                                    context.startActivity(web)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppRow(app: InstalledApp, onStoreClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (app.icon != null) {
+                Image(bitmap = app.icon.asImageBitmap(), contentDescription = null,
+                    modifier = Modifier.size(44.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text("Yüklenme: ${DateFormat.getDateInstance().format(Date(app.firstInstall))}",
+                    style = MaterialTheme.typography.labelSmall)
+                Text("Güncelleme: ${DateFormat.getDateInstance().format(Date(app.lastUpdate))}",
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = onStoreClick) { Text("Play Store", fontSize = 12.sp) }
+        }
+    }
+}
