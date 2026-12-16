@@ -266,16 +266,22 @@ private fun checkApkMirrorVersion(packageName: String): String {
     fun fetchPage(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 12000
-            readTimeout = 12000
+            connectTimeout = 15000
+            readTimeout = 15000
             instanceFollowRedirects = true
             setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
             )
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            setRequestProperty("Referer", "https://www.apkmirror.com/")
         }
         return try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw java.io.IOException("HTTP $code")
+            }
             connection.inputStream.bufferedReader().use { it.readText().take(2000000) }
         } finally {
             connection.disconnect()
@@ -284,35 +290,51 @@ private fun checkApkMirrorVersion(packageName: String): String {
 
     return try {
         val query = URLEncoder.encode(packageName, "UTF-8")
-        val searchHtml = fetchPage("https://www.apkmirror.com/?s=$query&post_type=app_release")
-        val resultLinks = Regex("""href=["'](https://www\.apkmirror\.com/apk/[^"'#?]+/?)["']""")
+        // The advanced post_type=app_release endpoint can trigger Cloudflare 403.
+        // The regular WordPress search endpoint is more accessible.
+        val searchUrl = "https://www.apkmirror.com/?s=$query"
+        val searchHtml = fetchPage(searchUrl)
+
+        val rawLinks = Regex("""(?is)href=["']([^"'#]+)["']""")
             .findAll(searchHtml)
-            .map { it.groupValues[1] }
+            .map { it.groupValues[1].trim() }
+            .filter {
+                it.contains("/apk/") &&
+                    !it.contains("/tag/") &&
+                    !it.contains("/category/") &&
+                    !it.contains("/author/")
+            }
+            .map { URL(URL("https://www.apkmirror.com/"), it).toString().substringBefore("#").substringBefore("?") }
             .distinct()
+            .take(20)
             .toList()
 
-        var matchedPage: String? = null
-        for (link in resultLinks.take(8)) {
-            val page = fetchPage(link)
-            if (page.contains(packageName, ignoreCase = true)) {
-                matchedPage = page
-                break
-            }
+        if (rawLinks.isEmpty()) return "APKMirror arama sonucu alınamadı"
+
+        // Prefer app pages whose HTML confirms the exact Android package name.
+        for (link in rawLinks) {
+            val page = try { fetchPage(link) } catch (_: Exception) { continue }
+            val packageMentioned = page.contains(packageName, ignoreCase = true)
+            if (!packageMentioned) continue
+
+            val patterns = listOf(
+                Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
+                Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
+                Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
+            )
+            val version = patterns.firstNotNullOfOrNull { it.find(page)?.groupValues?.getOrNull(1) }
+                ?.replace("&amp;", "&")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+            if (version != null) return version
         }
-        val html = matchedPage ?: return "APKMirror'da eşleşen kayıt bulunamadı"
-
-        val patterns = listOf(
-            Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
-            Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
-            Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
-        )
-        val version = patterns.firstNotNullOfOrNull { it.find(html)?.groupValues?.getOrNull(1) }
-            ?.replace("&amp;", "&")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-
-        version ?: "Sürüm bilgisi sayfadan okunamadı"
-    } catch (_: Exception) {
-        "APKMirror'a erişilemedi"
+        "APKMirror'da eşleşen kayıt bulunamadı"
+    } catch (e: Exception) {
+        when {
+            e.message?.contains("403") == true -> "APKMirror erişimi Cloudflare tarafından engellendi (403)"
+            e.message?.contains("429") == true -> "APKMirror geçici istek sınırı koydu (429)"
+            else -> "APKMirror'a erişilemedi"
+        }
     }
 }
