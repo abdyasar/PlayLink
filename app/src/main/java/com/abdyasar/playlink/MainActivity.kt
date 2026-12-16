@@ -187,7 +187,7 @@ private fun PlayLinkScreen() {
                                         mirrorLoading = mirrorLoading + app.packageName
                                         scope.launch {
                                             val result = withContext(Dispatchers.IO) {
-                                                checkApkMirrorVersion(app.packageName)
+                                                checkApkMirrorVersion(app.label, app.packageName)
                                             }
                                             mirrorResults = mirrorResults + (app.packageName to result)
                                             mirrorLoading = mirrorLoading - app.packageName
@@ -262,7 +262,7 @@ private fun AppRow(
 }
 
 
-private fun checkApkMirrorVersion(packageName: String): String {
+private fun checkApkMirrorVersion(appLabel: String, packageName: String): String {
     fun fetchPage(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -271,7 +271,7 @@ private fun checkApkMirrorVersion(packageName: String): String {
             instanceFollowRedirects = true
             setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"
             )
             setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             setRequestProperty("Accept-Language", "en-US,en;q=0.9")
@@ -279,9 +279,7 @@ private fun checkApkMirrorVersion(packageName: String): String {
         }
         return try {
             val code = connection.responseCode
-            if (code !in 200..299) {
-                throw java.io.IOException("HTTP $code")
-            }
+            if (code !in 200..299) throw java.io.IOException("HTTP $code")
             connection.inputStream.bufferedReader().use { it.readText().take(2000000) }
         } finally {
             connection.disconnect()
@@ -289,47 +287,48 @@ private fun checkApkMirrorVersion(packageName: String): String {
     }
 
     return try {
-        val query = URLEncoder.encode(packageName, "UTF-8")
-        // The advanced post_type=app_release endpoint can trigger Cloudflare 403.
-        // The regular WordPress search endpoint is more accessible.
-        val searchUrl = "https://www.apkmirror.com/?s=$query"
-        val searchHtml = fetchPage(searchUrl)
+        // APKMirror's WordPress search indexes app names, not Android package IDs.
+        // Search by the visible app name, then verify package ID on each candidate page.
+        val terms = listOf(appLabel, packageName).distinct()
+        val candidates = linkedSetOf<String>()
+        for (term in terms) {
+            val query = URLEncoder.encode(term, "UTF-8")
+            val html = fetchPage("https://www.apkmirror.com/?s=$query")
+            Regex("""(?is)href=["']([^"'#]+)["']""")
+                .findAll(html)
+                .map { it.groupValues[1].trim() }
+                .filter {
+                    it.contains("/apk/") &&
+                        !it.contains("/tag/") &&
+                        !it.contains("/category/") &&
+                        !it.contains("/author/")
+                }
+                .forEach {
+                    try {
+                        candidates.add(URL(URL("https://www.apkmirror.com/"), it)
+                            .toString().substringBefore("#").substringBefore("?"))
+                    } catch (_: Exception) { }
+                }
+            if (candidates.size >= 30) break
+        }
 
-        val rawLinks = Regex("""(?is)href=["']([^"'#]+)["']""")
-            .findAll(searchHtml)
-            .map { it.groupValues[1].trim() }
-            .filter {
-                it.contains("/apk/") &&
-                    !it.contains("/tag/") &&
-                    !it.contains("/category/") &&
-                    !it.contains("/author/")
-            }
-            .map { URL(URL("https://www.apkmirror.com/"), it).toString().substringBefore("#").substringBefore("?") }
-            .distinct()
-            .take(20)
-            .toList()
+        if (candidates.isEmpty()) return "APKMirror arama sonucu alınamadı"
 
-        if (rawLinks.isEmpty()) return "APKMirror arama sonucu alınamadı"
+        val versionPatterns = listOf(
+            Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
+            Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
+            Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
+        )
 
-        // Prefer app pages whose HTML confirms the exact Android package name.
-        for (link in rawLinks) {
+        for (link in candidates.take(30)) {
             val page = try { fetchPage(link) } catch (_: Exception) { continue }
-            val packageMentioned = page.contains(packageName, ignoreCase = true)
-            if (!packageMentioned) continue
-
-            val patterns = listOf(
-                Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
-                Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
-                Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
-            )
-            val version = patterns.firstNotNullOfOrNull { it.find(page)?.groupValues?.getOrNull(1) }
-                ?.replace("&amp;", "&")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-
+            if (!page.contains(packageName, ignoreCase = true)) continue
+            val version = versionPatterns.firstNotNullOfOrNull {
+                it.find(page)?.groupValues?.getOrNull(1)
+            }?.replace("&amp;", "&")?.trim()?.takeIf { it.isNotBlank() }
             if (version != null) return version
         }
-        "APKMirror'da eşleşen kayıt bulunamadı"
+        "APKMirror'da paket kimliğiyle eşleşen sürüm bulunamadı"
     } catch (e: Exception) {
         when {
             e.message?.contains("403") == true -> "APKMirror erişimi Cloudflare tarafından engellendi (403)"
