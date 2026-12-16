@@ -16,6 +16,27 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("PLAYLINK_KEYSTORE_PATH")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("PLAYLINK_STORE_PASSWORD")
+                keyAlias = System.getenv("PLAYLINK_KEY_ALIAS")
+                keyPassword = System.getenv("PLAYLINK_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            val storePath = System.getenv("PLAYLINK_KEYSTORE_PATH")
+            if (!storePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
