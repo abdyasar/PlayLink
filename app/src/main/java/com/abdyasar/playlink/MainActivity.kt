@@ -59,7 +59,6 @@ private fun PlayLinkScreen() {
         apps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             pm.getInstalledApplications(0).mapNotNull { info ->
-                val launchIntent = pm.getLaunchIntentForPackage(info.packageName) ?: return@mapNotNull null
                 try {
                     val label = pm.getApplicationLabel(info).toString()
                     val drawable = pm.getApplicationIcon(info)
