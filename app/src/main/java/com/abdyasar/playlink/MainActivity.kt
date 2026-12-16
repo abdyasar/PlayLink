@@ -61,6 +61,9 @@ private fun PlayLinkScreen() {
     val scope = rememberCoroutineScope()
     var mirrorResults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var mirrorLoading by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hideNotOnPlayStore by remember { mutableStateOf(false) }
+    var playStoreStatus by remember { mutableStateOf<Map<String, Boolean?>>(emptyMap()) }
+    var checkingPlayStore by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val pm = context.packageManager
@@ -88,10 +91,11 @@ private fun PlayLinkScreen() {
         loading = false
     }
 
-    val visibleApps = remember(apps, selectedTab, query, sort) {
+    val visibleApps = remember(apps, selectedTab, query, sort, hideNotOnPlayStore, playStoreStatus) {
         val filtered = apps.filter {
             it.isSystem == (selectedTab == 0) &&
-                (it.label.contains(query, true) || it.packageName.contains(query, true))
+                (it.label.contains(query, true) || it.packageName.contains(query, true)) &&
+                !(hideNotOnPlayStore && selectedTab == 0 && playStoreStatus[it.packageName] == false)
         }
         when (sort) {
             "Son güncellenen" -> filtered.sortedByDescending { it.lastUpdate }
@@ -147,6 +151,38 @@ private fun PlayLinkScreen() {
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Sistem") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Kullanıcı") })
+                }
+                if (selectedTab == 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = hideNotOnPlayStore,
+                            onCheckedChange = { checked ->
+                                hideNotOnPlayStore = checked
+                                if (checked && !checkingPlayStore) {
+                                    checkingPlayStore = true
+                                    scope.launch {
+                                        val systemApps = apps.filter { it.isSystem && playStoreStatus[it.packageName] == null }
+                                        for (app in systemApps) {
+                                            val result = withContext(Dispatchers.IO) {
+                                                checkPlayStoreListing(app.packageName)
+                                            }
+                                            playStoreStatus = playStoreStatus + (app.packageName to result)
+                                        }
+                                        checkingPlayStore = false
+                                    }
+                                }
+                            }
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text("Play Store'da olmayanları gizle", style = MaterialTheme.typography.bodyMedium)
+                            if (checkingPlayStore) {
+                                Text("Sistem uygulamaları kontrol ediliyor…", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -335,5 +371,50 @@ private fun checkApkMirrorVersion(appLabel: String, packageName: String): String
             e.message?.contains("429") == true -> "APKMirror geçici istek sınırı koydu (429)"
             else -> "APKMirror'a erişilemedi"
         }
+    }
+}
+
+
+/**
+ * Returns true when a Play Store listing is detected, false when the page
+ * clearly indicates that the listing does not exist, and null when the
+ * response is inconclusive (those apps remain visible).
+ */
+private fun checkPlayStoreListing(packageName: String): Boolean? {
+    val connection = try {
+        (URL("https://play.google.com/store/apps/details?id=${URLEncoder.encode(packageName, "UTF-8")}&hl=tr&gl=TR")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 7000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8")
+        }
+    } catch (_: Exception) {
+        return null
+    }
+
+    return try {
+        val code = connection.responseCode
+        if (code == 404 || code == 410) return false
+        if (code !in 200..299) return null
+        val html = connection.inputStream.bufferedReader().use { it.readText().take(1500000) }
+        val notFoundMarkers = listOf(
+            "We're sorry, the requested URL was not found",
+            "İstenen URL bu sunucuda bulunamadı",
+            "Item not found",
+            "Uygulama bulunamadı"
+        )
+        if (notFoundMarkers.any { html.contains(it, ignoreCase = true) }) return false
+        val hasListingMetadata =
+            html.contains("og:title", ignoreCase = true) ||
+            html.contains("application-name", ignoreCase = true) ||
+            html.contains(packageName, ignoreCase = true)
+        if (hasListingMetadata) true else null
+    } catch (_: Exception) {
+        null
+    } finally {
+        connection.disconnect()
     }
 }
