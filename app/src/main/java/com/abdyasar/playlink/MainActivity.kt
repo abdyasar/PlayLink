@@ -3,6 +3,14 @@ package com.abdyasar.playlink
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.os.Build
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.widget.Toast
+import java.io.File
+import java.io.FileInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -237,6 +245,15 @@ private fun PlayLinkScreen() {
                                             android.net.Uri.parse("https://play.google.com/store/apps/details?id=${app.packageName}"))
                                         context.startActivity(web)
                                     }
+                                ,
+                                onBackupClick = {
+                                    kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                                        val message = withContext(Dispatchers.IO) {
+                                            exportInstalledApp(context, app.packageName, app.label)
+                                        }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
                                 }
                             )
                         }
@@ -251,7 +268,8 @@ private fun PlayLinkScreen() {
 private fun AppRow(
     app: InstalledApp,
     onSettingsClick: () -> Unit,
-    onStoreClick: () -> Unit
+    onStoreClick: () -> Unit,
+    onBackupClick: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -281,7 +299,10 @@ private fun AppRow(
                 Text("Güncelleme: ${DateFormat.getDateInstance().format(Date(app.lastUpdate))}",
                     style = MaterialTheme.typography.labelSmall)
             }
-            TextButton(onClick = onStoreClick) { Text("Play Store", fontSize = 12.sp) }
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onStoreClick) { Text("Play Store", fontSize = 12.sp) }
+                TextButton(onClick = onBackupClick) { Text("APK Kaydet", fontSize = 12.sp) }
+            }
         }
     }
 }
@@ -331,3 +352,58 @@ private fun checkPlayStoreListing(packageName: String): Boolean? {
     }
 }
 
+
+private fun exportInstalledApp(context: android.content.Context, packageName: String, appLabel: String): String {
+    return try {
+        val info = context.packageManager.getApplicationInfo(packageName, 0)
+        val baseApk = File(info.sourceDir)
+        val splitApks = info.splitSourceDirs?.map { File(it) } ?: emptyList()
+        val safeName = appLabel.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { packageName }
+        val isSplit = splitApks.isNotEmpty()
+        val fileName = if (isSplit) safeName + ".apks" else safeName + ".apk"
+        val mime = if (isSplit) "application/zip" else "application/vnd.android.package-archive"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/PlayLink")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return "Dosya oluşturulamadı."
+            try {
+                resolver.openOutputStream(uri)?.use { output ->
+                    if (isSplit) {
+                        ZipOutputStream(output).use { zip ->
+                            (listOf(baseApk) + splitApks).forEach { file ->
+                                zip.putNextEntry(ZipEntry(file.name))
+                                FileInputStream(file).use { it.copyTo(zip) }
+                                zip.closeEntry()
+                            }
+                        }
+                    } else FileInputStream(baseApk).use { it.copyTo(output) }
+                } ?: return "Dosya yazılamadı."
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+                "Kaydedildi: Download/PlayLink/" + fileName
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            val dir = File(context.getExternalFilesDir(null), "PlayLink")
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, fileName)
+            target.outputStream().use { output ->
+                if (isSplit) ZipOutputStream(output).use { zip ->
+                    (listOf(baseApk) + splitApks).forEach { file ->
+                        zip.putNextEntry(ZipEntry(file.name))
+                        FileInputStream(file).use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                } else FileInputStream(baseApk).use { it.copyTo(output) }
+            }
+            "Kaydedildi: " + target.absolutePath
+        }
+    } catch (e: Exception) { "APK kaydedilemedi: " + (e.message ?: "Bilinmeyen hata") }
+}
