@@ -244,7 +244,8 @@ private fun PlayLinkScreen() {
                                         val web = Intent(Intent.ACTION_VIEW,
                                             android.net.Uri.parse("https://play.google.com/store/apps/details?id=${app.packageName}"))
                                         context.startActivity(web)
-                                    },
+                                    }
+                                },
                                 onBackupClick = {
                                     kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
                                         val message = withContext(Dispatchers.IO) {
