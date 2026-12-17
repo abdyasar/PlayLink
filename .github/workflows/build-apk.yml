@@ -1,3 +1,4 @@
+# PlayLink build workflow; release APK uses the persistent repository signing key.
 name: Build PlayLink APK
 
 on:
