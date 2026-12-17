@@ -222,17 +222,27 @@ private fun PlayLinkScreen() {
                         contentPadding = PaddingValues(bottom = 20.dp)
                     ) {
                         items(visibleApps, key = { it.packageName }) { app ->
-                            AppRow(app = app) {
-                                val market = Intent(Intent.ACTION_VIEW,
-                                    android.net.Uri.parse("market://details?id=${app.packageName}"))
-                                try {
-                                    context.startActivity(market)
-                                } catch (_: Exception) {
-                                    val web = Intent(Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://play.google.com/store/apps/details?id=${app.packageName}"))
-                                    context.startActivity(web)
+                            AppRow(
+                                app = app,
+                                onSettingsClick = {
+                                    val settingsIntent = Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:${app.packageName}")
+                                    )
+                                    context.startActivity(settingsIntent)
+                                },
+                                onStoreClick = {
+                                    val market = Intent(Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("market://details?id=${app.packageName}"))
+                                    try {
+                                        context.startActivity(market)
+                                    } catch (_: Exception) {
+                                        val web = Intent(Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://play.google.com/store/apps/details?id=${app.packageName}"))
+                                        context.startActivity(web)
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
                 }
@@ -244,6 +254,7 @@ private fun PlayLinkScreen() {
 @Composable
 private fun AppRow(
     app: InstalledApp,
+    onSettingsClick: () -> Unit,
     onStoreClick: () -> Unit
 ) {
     Card(
@@ -256,8 +267,13 @@ private fun AppRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (app.icon != null) {
-                Image(bitmap = app.icon.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.size(44.dp))
+                Image(
+                    bitmap = app.icon.asImageBitmap(),
+                    contentDescription = "Uygulama ayarlarını aç",
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clickable(onClick = onSettingsClick)
+                )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
