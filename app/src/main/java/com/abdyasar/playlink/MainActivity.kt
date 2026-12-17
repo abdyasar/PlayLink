@@ -27,6 +27,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class InstalledApp(
     val label: String,
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PlayLinkScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
