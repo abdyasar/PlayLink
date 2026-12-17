@@ -326,7 +326,7 @@ private fun AdMobBanner() {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val adView = remember {
         AdView(context).apply {
-            adUnitId = "ca-app-pub-3940256099942544/9214589741"
+            adUnitId = "ca-app-pub-1206483077535368/6512018431"
             setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp))
             loadAd(AdRequest.Builder().build())
         }
