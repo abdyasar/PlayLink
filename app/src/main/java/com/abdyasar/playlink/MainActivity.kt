@@ -324,20 +324,25 @@ private fun checkPlayStoreListing(packageName: String): Boolean? {
 private fun AdMobBanner() {
     val context = LocalContext.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val adView = remember {
+    val adSize = remember(screenWidthDp) {
+        AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp)
+    }
+    val adView = remember(adSize) {
         AdView(context).apply {
             adUnitId = "ca-app-pub-1206483077535368/6512018431"
-            setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp))
-            loadAd(AdRequest.Builder().build())
+            setAdSize(adSize)
         }
     }
 
     DisposableEffect(adView) {
+        adView.loadAd(AdRequest.Builder().build())
         onDispose { adView.destroy() }
     }
 
     AndroidView(
         factory = { adView },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(adSize.height.dp)
     )
 }
