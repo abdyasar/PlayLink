@@ -52,7 +52,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PlayLinkScreen() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -93,12 +92,30 @@ private fun PlayLinkScreen() {
         val filtered = apps.filter {
             it.isSystem == (selectedTab == 0) &&
                 (it.label.contains(query, true) || it.packageName.contains(query, true)) &&
-                !(hideNotOnPlayStore && selectedTab == 0 && playStoreStatus[it.packageName] == false)
+                !(hideNotOnPlayStore && playStoreStatus[it.packageName] == false)
         }
         when (sort) {
             "Son güncellenen" -> filtered.sortedByDescending { it.lastUpdate }
             "Son yüklenen" -> filtered.sortedByDescending { it.firstInstall }
             else -> filtered.sortedBy { it.label.lowercase() }
+        }
+    }
+
+    LaunchedEffect(hideNotOnPlayStore, selectedTab, apps) {
+        if (hideNotOnPlayStore) {
+            checkingPlayStore = true
+            val selectedApps = apps.filter {
+                it.isSystem == (selectedTab == 0) && playStoreStatus[it.packageName] == null
+            }
+            for (app in selectedApps) {
+                val result = withContext(Dispatchers.IO) {
+                    checkPlayStoreListing(app.packageName)
+                }
+                playStoreStatus = playStoreStatus + (app.packageName to result)
+            }
+            checkingPlayStore = false
+        } else {
+            checkingPlayStore = false
         }
     }
 
@@ -150,35 +167,18 @@ private fun PlayLinkScreen() {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Sistem") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Kullanıcı") })
                 }
-                if (selectedTab == 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = hideNotOnPlayStore,
-                            onCheckedChange = { checked ->
-                                hideNotOnPlayStore = checked
-                                if (checked && !checkingPlayStore) {
-                                    checkingPlayStore = true
-                                    scope.launch {
-                                        val systemApps = apps.filter { it.isSystem && playStoreStatus[it.packageName] == null }
-                                        for (app in systemApps) {
-                                            val result = withContext(Dispatchers.IO) {
-                                                checkPlayStoreListing(app.packageName)
-                                            }
-                                            playStoreStatus = playStoreStatus + (app.packageName to result)
-                                        }
-                                        checkingPlayStore = false
-                                    }
-                                }
-                            }
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text("Play Store'da olmayanları gizle", style = MaterialTheme.typography.bodyMedium)
-                            if (checkingPlayStore) {
-                                Text("Sistem uygulamaları kontrol ediliyor…", style = MaterialTheme.typography.labelSmall)
-                            }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = hideNotOnPlayStore,
+                        onCheckedChange = { hideNotOnPlayStore = it }
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Play Store'da olmayanları gizle", style = MaterialTheme.typography.bodyMedium)
+                        if (checkingPlayStore) {
+                            Text("Uygulamalar kontrol ediliyor…", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
