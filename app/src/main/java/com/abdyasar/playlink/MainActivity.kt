@@ -22,6 +22,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.MobileAds
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -44,6 +53,7 @@ private data class InstalledApp(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MobileAds.initialize(this) {}
         setContent { PlayLinkScreen() }
     }
 }
@@ -124,7 +134,7 @@ private fun PlayLinkScreen() {
             topBar = {
                 TopAppBar(title = { Text("PlayLink", style = MaterialTheme.typography.headlineSmall) })
             }
-        ) { padding ->
+        , bottomBar = { AdMobBanner() }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
                 Button(
                     onClick = {
@@ -307,4 +317,27 @@ private fun checkPlayStoreListing(packageName: String): Boolean? {
     } finally {
         connection.disconnect()
     }
+}
+
+
+@Composable
+private fun AdMobBanner() {
+    val context = LocalContext.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val adView = remember {
+        AdView(context).apply {
+            adUnitId = "ca-app-pub-3940256099942544/9214589741"
+            setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp))
+            loadAd(AdRequest.Builder().build())
+        }
+    }
+
+    DisposableEffect(adView) {
+        onDispose { adView.destroy() }
+    }
+
+    AndroidView(
+        factory = { adView },
+        modifier = Modifier.fillMaxWidth()
+    )
 }
