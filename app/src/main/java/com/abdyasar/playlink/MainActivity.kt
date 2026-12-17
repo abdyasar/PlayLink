@@ -20,14 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
 
@@ -58,9 +51,6 @@ private fun PlayLinkScreen() {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("Alfabetik") }
     var menuExpanded by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var mirrorResults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var mirrorLoading by remember { mutableStateOf<Set<String>>(emptySet()) }
     var hideNotOnPlayStore by remember { mutableStateOf(false) }
     var playStoreStatus by remember { mutableStateOf<Map<String, Boolean?>>(emptyMap()) }
     var checkingPlayStore by remember { mutableStateOf(false) }
@@ -214,23 +204,7 @@ private fun PlayLinkScreen() {
                         contentPadding = PaddingValues(bottom = 20.dp)
                     ) {
                         items(visibleApps, key = { it.packageName }) { app ->
-                            AppRow(
-                                app = app,
-                                mirrorResult = mirrorResults[app.packageName],
-                                mirrorChecking = app.packageName in mirrorLoading,
-                                onMirrorCheck = {
-                                    if (app.packageName !in mirrorLoading) {
-                                        mirrorLoading = mirrorLoading + app.packageName
-                                        scope.launch {
-                                            val result = withContext(Dispatchers.IO) {
-                                                checkApkMirrorVersion(app.label, app.packageName)
-                                            }
-                                            mirrorResults = mirrorResults + (app.packageName to result)
-                                            mirrorLoading = mirrorLoading - app.packageName
-                                        }
-                                    }
-                                }
-                            ) {
+                            AppRow(app = app) {
                                 val market = Intent(Intent.ACTION_VIEW,
                                     android.net.Uri.parse("market://details?id=${app.packageName}"))
                                 try {
@@ -252,9 +226,6 @@ private fun PlayLinkScreen() {
 @Composable
 private fun AppRow(
     app: InstalledApp,
-    mirrorResult: String?,
-    mirrorChecking: Boolean,
-    onMirrorCheck: () -> Unit,
     onStoreClick: () -> Unit
 ) {
     Card(
@@ -275,101 +246,12 @@ private fun AppRow(
                 Text(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 Text("Yüklü sürüm: ${app.installedVersion}", style = MaterialTheme.typography.labelSmall)
-                Text(
-                    mirrorResult?.let { "APKMirror sürümü: $it" }
-                        ?: "APKMirror sürümü: Henüz kontrol edilmedi",
-                    style = MaterialTheme.typography.labelSmall
-                )
-                TextButton(onClick = onMirrorCheck, enabled = !mirrorChecking) {
-                    if (mirrorChecking) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("APKMirror'da sürümü bul", fontSize = 12.sp)
-                    }
-                }
                 Text("Yüklenme: ${DateFormat.getDateInstance().format(Date(app.firstInstall))}",
                     style = MaterialTheme.typography.labelSmall)
                 Text("Güncelleme: ${DateFormat.getDateInstance().format(Date(app.lastUpdate))}",
                     style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = onStoreClick) { Text("Play Store", fontSize = 12.sp) }
-        }
-    }
-}
-
-
-private fun checkApkMirrorVersion(appLabel: String, packageName: String): String {
-    fun fetchPage(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15000
-            readTimeout = 15000
-            instanceFollowRedirects = true
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"
-            )
-            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            setRequestProperty("Referer", "https://www.apkmirror.com/")
-        }
-        return try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw java.io.IOException("HTTP $code")
-            connection.inputStream.bufferedReader().use { it.readText().take(2000000) }
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    return try {
-        // APKMirror's WordPress search indexes app names, not Android package IDs.
-        // Search by the visible app name, then verify package ID on each candidate page.
-        val terms = listOf(appLabel, packageName).distinct()
-        val candidates = linkedSetOf<String>()
-        for (term in terms) {
-            val query = URLEncoder.encode(term, "UTF-8")
-            val html = fetchPage("https://www.apkmirror.com/?s=$query")
-            Regex("""(?is)href=["']([^"'#]+)["']""")
-                .findAll(html)
-                .map { it.groupValues[1].trim() }
-                .filter {
-                    it.contains("/apk/") &&
-                        !it.contains("/tag/") &&
-                        !it.contains("/category/") &&
-                        !it.contains("/author/")
-                }
-                .forEach {
-                    try {
-                        candidates.add(URL(URL("https://www.apkmirror.com/"), it)
-                            .toString().substringBefore("#").substringBefore("?"))
-                    } catch (_: Exception) { }
-                }
-            if (candidates.size >= 30) break
-        }
-
-        if (candidates.isEmpty()) return "APKMirror arama sonucu alınamadı"
-
-        val versionPatterns = listOf(
-            Regex("""(?is)itemprop=["']softwareVersion["'][^>]*content=["']([^"']+)["']"""),
-            Regex("""(?is)"softwareVersion"\s*:\s*"([^"]+)""""),
-            Regex("""(?is)Version</[^>]+>\s*<[^>]+>\s*([^<]+)""")
-        )
-
-        for (link in candidates.take(30)) {
-            val page = try { fetchPage(link) } catch (_: Exception) { continue }
-            if (!page.contains(packageName, ignoreCase = true)) continue
-            val version = versionPatterns.firstNotNullOfOrNull {
-                it.find(page)?.groupValues?.getOrNull(1)
-            }?.replace("&amp;", "&")?.trim()?.takeIf { it.isNotBlank() }
-            if (version != null) return version
-        }
-        "APKMirror'da paket kimliğiyle eşleşen sürüm bulunamadı"
-    } catch (e: Exception) {
-        when {
-            e.message?.contains("403") == true -> "APKMirror erişimi Cloudflare tarafından engellendi (403)"
-            e.message?.contains("429") == true -> "APKMirror geçici istek sınırı koydu (429)"
-            else -> "APKMirror'a erişilemedi"
         }
     }
 }
