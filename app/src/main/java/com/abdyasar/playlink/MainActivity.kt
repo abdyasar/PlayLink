@@ -341,13 +341,8 @@ private fun checkPlayStoreListing(packageName: String): Boolean? {
 private fun AdMobBanner() {
     val context = LocalContext.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    // Inline adaptive banner allows a slightly taller ad than the anchored format.
     val adSize = remember(screenWidthDp) {
-        AdSize.getCurrentOrientationInlineAdaptiveBannerAdSize(
-            context,
-            screenWidthDp,
-            100
-        )
+        AdSize.getInlineAdaptiveBannerAdSize(screenWidthDp, 100)
     }
     val adView = remember(adSize) {
         AdView(context).apply {
@@ -365,7 +360,7 @@ private fun AdMobBanner() {
         factory = { adView },
         modifier = Modifier
             .fillMaxWidth()
-            .height(adSize.height.dp)
+            .height(100.dp)
             .padding(bottom = 12.dp)
     )
 }
