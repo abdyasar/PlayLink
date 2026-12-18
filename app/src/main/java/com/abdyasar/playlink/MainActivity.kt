@@ -78,8 +78,14 @@ private fun PlayLinkScreen() {
     var handledRescanRequest by remember { mutableIntStateOf(0) }
     val playStorePrefs = remember { context.getSharedPreferences("play_store_cache", android.content.Context.MODE_PRIVATE) }
     var playStoreStatus by remember {
-        mutableStateOf(playStorePrefs.all.mapNotNull { (key, value) ->
-            (value as? Boolean)?.let { key to it }
+        mutableStateOf<Map<String, Boolean?>>(playStorePrefs.all.mapNotNull { (key, value) ->
+            when (value) {
+                is Boolean -> key to value
+                "listed" -> key to true
+                "not_listed" -> key to false
+                "unknown" -> key to null
+                else -> null
+            }
         }.toMap())
     }
 
@@ -135,10 +141,13 @@ private fun PlayLinkScreen() {
                 val result = withContext(Dispatchers.IO) {
                     checkPlayStoreListing(app.packageName)
                 }
-                if (result != null) {
-                    playStorePrefs.edit().putBoolean(app.packageName, result).apply()
-                    playStoreStatus = playStoreStatus + (app.packageName to result)
+                val cachedValue = when (result) {
+                    true -> "listed"
+                    false -> "not_listed"
+                    null -> "unknown"
                 }
+                playStorePrefs.edit().putString(app.packageName, cachedValue).apply()
+                playStoreStatus = playStoreStatus + (app.packageName to result)
             }
             checkingPlayStore = false
         } else {
