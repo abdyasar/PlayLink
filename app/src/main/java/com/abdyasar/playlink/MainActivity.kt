@@ -73,8 +73,15 @@ private fun PlayLinkScreen() {
     var sort by remember { mutableStateOf("Alfabetik") }
     var menuExpanded by remember { mutableStateOf(false) }
     var hideNotOnPlayStore by remember { mutableStateOf(false) }
-    var playStoreStatus by remember { mutableStateOf<Map<String, Boolean?>>(emptyMap()) }
     var checkingPlayStore by remember { mutableStateOf(false) }
+    var rescanRequest by remember { mutableIntStateOf(0) }
+    var handledRescanRequest by remember { mutableIntStateOf(0) }
+    val playStorePrefs = remember { context.getSharedPreferences("play_store_cache", android.content.Context.MODE_PRIVATE) }
+    var playStoreStatus by remember {
+        mutableStateOf(playStorePrefs.all.mapNotNull { (key, value) ->
+            (value as? Boolean)?.let { key to it }
+        }.toMap())
+    }
 
     LaunchedEffect(Unit) {
         val pm = context.packageManager
@@ -115,17 +122,23 @@ private fun PlayLinkScreen() {
         }
     }
 
-    LaunchedEffect(hideNotOnPlayStore, selectedTab, apps) {
+    LaunchedEffect(hideNotOnPlayStore, selectedTab, apps, rescanRequest) {
         if (hideNotOnPlayStore) {
             checkingPlayStore = true
+            val forceRescan = rescanRequest != handledRescanRequest
+            handledRescanRequest = rescanRequest
             val selectedApps = apps.filter {
-                it.isSystem == (selectedTab == 0) && playStoreStatus[it.packageName] == null
+                it.isSystem == (selectedTab == 0) &&
+                    (forceRescan || !playStoreStatus.containsKey(it.packageName))
             }
             for (app in selectedApps) {
                 val result = withContext(Dispatchers.IO) {
                     checkPlayStoreListing(app.packageName)
                 }
-                playStoreStatus = playStoreStatus + (app.packageName to result)
+                if (result != null) {
+                    playStorePrefs.edit().putBoolean(app.packageName, result).apply()
+                    playStoreStatus = playStoreStatus + (app.packageName to result)
+                }
             }
             checkingPlayStore = false
         } else {
@@ -193,8 +206,14 @@ private fun PlayLinkScreen() {
                         Text("Play Store'da olmayanları gizle", style = MaterialTheme.typography.bodyMedium)
                         if (checkingPlayStore) {
                             Text("Uygulamalar kontrol ediliyor…", style = MaterialTheme.typography.labelSmall)
+                        } else {
+                            Text("Kontrol sonuçları cihazda saklanır.", style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                    TextButton(
+                        onClick = { rescanRequest++ },
+                        enabled = hideNotOnPlayStore && !checkingPlayStore
+                    ) { Text("Yeniden Tara") }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 10.dp),
